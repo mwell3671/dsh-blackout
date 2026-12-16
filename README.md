@@ -1,8 +1,10 @@
 # dsh-blackout
 
-一个极小的 Windows 挂机黑屏工具：**连续 10 分钟没有真人键鼠操作**，就在整个屏幕上盖一层纯黑窗口；按任意键或动鼠标立刻恢复。
+> 当前版本：**v2.0.0**（纯 C + Win32 无 CRT 重写）。历史版本见 [Releases](https://github.com/mwell3671/dsh-blackout/releases)：v1.0.0 为 C#/.NET 初版。
 
-最初是为 DeepSeek Harness（DSH）长时间挂机写的：既想让屏幕在没人时别一直亮着（防残影/省背光），又不想让系统真的睡眠或关屏电源（远程控制会掉线、有些机器关屏后唤不醒）。
+一个极小的 Windows 挂机黑屏工具：**连续 10 分钟没有真人键鼠操作**，就在整个屏幕上盖一层纯黑窗口；按任意键或动鼠标立刻恢复。用纯 C + Win32 API 编写，不依赖 .NET / PowerShell / CRT 运行时。
+
+最初是为 DeepSeek Harness（DSH）长时间挂机写的：既想让屏幕在没人时别一直亮着（防残影、省背光），又不想让系统真的睡眠或关屏电源（远程控制会掉线、有些机器关屏后唤不醒）。
 
 ## 它做什么
 
@@ -11,22 +13,27 @@
 - 任意键鼠输入 → 立即隐藏，恢复原来的画面。
 - 当前台是**真正的全屏应用**（独占铺满整个显示器的窗口，如全屏视频、游戏）时不遮盖。最大化的普通窗口不算全屏。
 - 显示黑屏期间持有 `ES_DISPLAY_REQUIRED`，不让系统半路熄屏；隐藏后释放。
-- 启动时把进程设为 Per-Monitor DPI Aware V2，按物理像素（多屏时是整个虚拟桌面）铺满，不会因 150% 缩放留缝。
+- 启动时把进程设为 Per-Monitor DPI Aware V2，按物理像素铺满（多屏时是整个虚拟桌面），不会因缩放留缝。
 - 多个实例自动互斥，只跑一个。
 - 不修改显示器亮度，不调用关屏/睡眠 API，不注入、不联网。
 
 ## 为什么不用 `GetLastInputInfo` / Windows 自带的"无操作 X 分钟关屏"
 
-在作者的机器上，有后台程序每秒伪造一次输入，`GetLastInputInfo` 永远停在 0.x 秒，Windows 的空闲计时永远到不了阈值。而低级键鼠钩子收不到那类注入输入，只收到真实设备输入，所以能正确判断"人到底在不在"。
+在作者的机器上，有后台程序每秒伪造一次输入，`GetLastInputInfo` 永远停在 0.x 秒，Windows 的空闲计时永远到不了阈值。低级键鼠钩子收不到那类注入输入，只收到真实设备输入，所以能正确判断"人到底在不在"。
 
 ## 资源占用（Windows 11，2560×1440，实测）
 
-| 版本 | 工作集 | 私有内存 |
-|---|---|---|
-| 旧版 PowerShell + WinForms 脚本 | ~98 MB | ~76 MB |
-| 本仓库原生 Win32 小程序 (.NET Framework WinExe) | **~15.5 MB** | **~9.5 MB** |
+| 版本 | 总工作集 | 任务管理器"内存"列（私有工作集） | 私有提交 |
+|---|---|---|---|
+| PowerShell + WinForms 脚本 | ~98 MB | — | ~76 MB |
+| .NET Framework WinExe | ~15.5 MB | 约 8–9 MB | ~9.4 MB |
+| **本版：纯 C + 无 CRT 原生 exe**（隐藏待机） | **~0.20 MB** | **~0.05 MB** | ~1.06 MB |
+| 同上（黑屏罩显示中） | **~0.77–0.79 MB** | **~0.23 MB** | ~1.07 MB |
 
-不占用独立显卡显存：不创建 D3D/OpenGL 上下文，纯色窗口交给桌面合成器（DWM）合成。CPU 空闲时接近 0。
+- 可执行文件仅 **9 KB**（9,216 字节）。
+- 没有 CLR、没有 CRT、没有 GDI+；进程只加载 Windows 系统 DLL，退出时不驻留任何后台服务。
+- 私有提交内存（commit）的进程基线约 1.06 MB，略高于 1 MiB；任务管理器显示的内存列与总工作集都低于 1 MB。
+- 不占用独立显卡显存：不创建 D3D/OpenGL 上下文，纯色窗口交给桌面合成器（DWM）合成。CPU 空闲时接近 0（累计 0.05 秒左右）。
 
 ## 使用
 
@@ -40,7 +47,7 @@
 .\dist\dsh-blackout.exe -IdleSeconds 300
 ```
 
-单实例运行，没有托盘图标；要退出请在任务管理器里结束 `dsh-blackout.exe`。
+单实例运行，没有托盘图标；要退出请在任务管理器里结束 `dsh-blackout.exe`。支持 Windows 10 1703+ / Windows 11。
 
 ### 开机自启 / 隐藏窗口启动
 
@@ -50,34 +57,35 @@
 wscript.exe //B "完整路径\dsh-blackout.vbs"
 ```
 
-启动器会用隐藏窗口方式拉起 exe，参数为 `-IdleSeconds 600`。也可以自己给 exe 建快捷方式，它本身是 WinExe，不会弹黑框。
+启动器会用隐藏窗口方式拉起 exe，参数为 `-IdleSeconds 600`。也可以直接给 exe 建快捷方式，它是 GUI 子系统程序，不会弹控制台窗口。
 
 ## 构建
 
-需要 Windows 自带的 .NET Framework 4.x（`csc.exe`）。无需安装额外 SDK：
+需要 MSVC（Visual Studio Build Tools 的 C++ 桌面工作负载，MSVC v143 + Windows SDK）和 PowerShell。`build.ps1` 会通过 `vswhere` 自动定位，不写死路径：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物在 `dist/dsh-blackout.exe`（约 12.8 KB，源码见 `src/Program.cs`）。
+编译参数：`cl /O1 /Os /GS- /Zl`；链接：`/SUBSYSTEM:WINDOWS /ENTRY:EntryPoint /NODEFAULTLIB /OPT:REF /OPT:ICF`，只导入 `kernel32.lib user32.lib gdi32.lib`。没有 C 运行时启动代码：入口点是自定义的 `EntryPoint`，所有字符串、整数格式化、日志写入都是手写的最小实现。
 
 ## 文件
 
 ```
-src/Program.cs             全部源码（纯 Win32 P/Invoke，无 WinForms）
-build.ps1                  编译脚本
-launcher/dsh-blackout.vbs  隐藏窗口启动器（600 秒阈值）
-dist/dsh-blackout.exe      预编译产物
-blackout.log               运行时日志，与 exe 同目录，只记录启动/显示/隐藏/退出
+src/dsh-blackout.c          全部源码（纯 C + Win32 API，约 9.5 KB）
+build.ps1                   MSVC 编译脚本
+launcher/dsh-blackout.vbs   隐藏窗口启动器（600 秒阈值）
+dist/dsh-blackout.exe       预编译产物（9 KB）
+blackout.log                运行时日志，与 exe 同目录，只记录启动/显示/隐藏/退出（ANSI 文本）
 ```
 
 ## 限制
 
-- 仅支持 Windows 10 1703+ / Windows 11（用到了 `SetProcessDpiAwarenessContext`，失败会回退）。
+- 仅支持 Windows。
 - 纯黑窗口会遮住远程桌面的画面（远程操作仍可唤醒并看到桌面）；如果远程软件配置了独立虚拟显示器，则不影响远程端。
 - 它是"盖黑布"，不是切断显示器电源/背光，所以面板背光仍然亮着（LCD 几乎不发热也不老化像素；OLED 仍建议用显示器自己的关屏）。
 - 多屏时覆盖整个虚拟桌面；只要前台是占满任意一块显示器的全屏窗口，就不遮盖。
+- 单实例互斥用的是会话全局命名互斥体 `Global\DshBlackoutOverlay`。
 
 ## License
 
