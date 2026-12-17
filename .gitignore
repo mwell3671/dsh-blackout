@@ -1,4 +1,5 @@
 *.log
+*.brightness
 *.user
 *.obj
 .vs/

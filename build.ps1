@@ -24,7 +24,7 @@ if (Test-Path $exe) { Remove-Item $exe -Force }
 
 # No CRT: custom entry point, no default libraries, only kernel32/user32/gdi32 imports.
 $clArgs = '/nologo /c /O1 /Os /GS- /Zl /DUNICODE /D_UNICODE /Fo"' + $obj + '" "' + $src + '"'
-$linkArgs = '/nologo /SUBSYSTEM:WINDOWS /ENTRY:EntryPoint /NODEFAULTLIB /OPT:REF /OPT:ICF /OUT:"' + $exe + '" "' + $obj + '" kernel32.lib user32.lib gdi32.lib'
+$linkArgs = '/nologo /SUBSYSTEM:WINDOWS /ENTRY:EntryPoint /NODEFAULTLIB /OPT:REF /OPT:ICF /OUT:"' + $exe + '" "' + $obj + '" kernel32.lib user32.lib gdi32.lib ole32.lib oleaut32.lib wbemuuid.lib'
 $cmdLine = 'call "' + $vcvars + '" >nul && cl ' + $clArgs + ' && link ' + $linkArgs
 cmd /c $cmdLine
 if ($LASTEXITCODE -ne 0) { throw "build failed with exit code $LASTEXITCODE" }
