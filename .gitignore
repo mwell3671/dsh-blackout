@@ -1,5 +1,7 @@
 *.log
 *.user
+*.obj
 .vs/
 obj/
 bin/
+dist/

@@ -27,17 +27,19 @@
 |---|---|---|---|
 | PowerShell + WinForms 脚本 | ~98 MB | — | ~76 MB |
 | .NET Framework WinExe | ~15.5 MB | 约 8–9 MB | ~9.4 MB |
-| **本版：纯 C + 无 CRT 原生 exe**（隐藏待机） | **~0.20 MB** | **~0.05 MB** | ~1.06 MB |
-| 同上（黑屏罩显示中） | **~0.77–0.79 MB** | **~0.23 MB** | ~1.07 MB |
+| **本版：纯 C + 无 CRT 原生 exe**（刚启动、隐藏待机） | **~0.20 MB** | **~0.05 MB** | ~1.06 MB |
+| 同上（黑屏罩显示中，短时实测） | **~0.77–0.79 MB** | **~0.23 MB** | ~1.07 MB |
+| 同上（连续挂机约 11.5 小时后） | ~5.9 MB | ~0.6 MB | ~1.18 MB |
 
 - 可执行文件仅 **9 KB**（9,216 字节）。
 - 没有 CLR、没有 CRT、没有 GDI+；进程只加载 Windows 系统 DLL，退出时不驻留任何后台服务。
-- 私有提交内存（commit）的进程基线约 1.06 MB，略高于 1 MiB；任务管理器显示的内存列与总工作集都低于 1 MB。
-- 不占用独立显卡显存：不创建 D3D/OpenGL 上下文，纯色窗口交给桌面合成器（DWM）合成。CPU 空闲时接近 0（累计 0.05 秒左右）。
+- 前两行原生版数据是启动初期快照；长时间运行后总工作集会被 Windows 页面调度抬高（实测挂机约 11.5 小时、其中黑屏显示约 10.5 小时后总工作集约 5.9 MB），但任务管理器"内存"列（私有工作集）仍约 0.6 MB，低于 1 MB。总工作集不应被当作硬上限。
+- 私有提交内存（commit）的进程基线约 1.0–1.2 MB，不是 1 MiB 硬上限。
+- 不占用独立显卡显存：不创建 D3D/OpenGL 上下文，纯色窗口交给桌面合成器（DWM）合成。隐藏待机时 CPU 接近 0；黑屏显示期间每 150 ms 重绘一次，10.5 小时累计约 75 秒单核 CPU 时间（平均约 0.18% 单核）。
 
 ## 使用
 
-直接运行仓库里预编译好的 `dist/dsh-blackout.exe`：
+从 [Releases](https://github.com/mwell3671/dsh-blackout/releases) 下载预编译的 `dsh-blackout.exe`（或按下方「构建」在本机生成 `dist\dsh-blackout.exe`），然后：
 
 ```powershell
 # 默认 600 秒无操作后黑屏
@@ -51,7 +53,7 @@
 
 ### 开机自启 / 隐藏窗口启动
 
-把 `dist/dsh-blackout.exe` 和 `launcher/dsh-blackout.vbs` 放到同一个目录，让启动文件夹（`Win+R` → `shell:startup`）里的快捷方式指向：
+把 `dsh-blackout.exe` 和 `launcher/dsh-blackout.vbs` 放到同一个目录，让启动文件夹（`Win+R` → `shell:startup`）里的快捷方式指向：
 
 ```
 wscript.exe //B "完整路径\dsh-blackout.vbs"
@@ -75,7 +77,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 src/dsh-blackout.c          全部源码（纯 C + Win32 API，约 9.5 KB）
 build.ps1                   MSVC 编译脚本
 launcher/dsh-blackout.vbs   隐藏窗口启动器（600 秒阈值）
-dist/dsh-blackout.exe       预编译产物（9 KB）
+dist/                       本机构建输出目录（不纳入版本控制；预编译 exe 见 Releases 附件）
 blackout.log                运行时日志，与 exe 同目录，只记录启动/显示/隐藏/退出（ANSI 文本）
 ```
 
