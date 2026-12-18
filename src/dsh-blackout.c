@@ -23,6 +23,8 @@ static HWND g_hwnd = 0;
 static ULONGLONG g_lastInput = 0;
 static ULONGLONG g_idleMs = 600000ULL;
 static BOOL g_shown = FALSE;
+static BOOL g_holding = FALSE;
+static HWND g_heldHwnd = 0;
 static int g_phase = PH_HIDDEN;
 static HANDLE g_child = 0;
 static ULONGLONG g_childStart = 0;
@@ -361,9 +363,76 @@ static LRESULT CALLBACK MsProc(int nCode, WPARAM wp, LPARAM lp) {
 
 static BOOL AbsLe(int a, int b, int tol) { int d = a - b; if (d < 0) d = -d; return d <= tol; }
 
-static BOOL FullscreenForeground(void) {
-    HWND h = GetForegroundWindow();
+static BOOL WStrEqI(const WCHAR* a, const WCHAR* b) {
+    while (*a && *b) {
+        WCHAR ca = *a++, cb = *b++;
+        if (ca >= L'A' && ca <= L'Z') ca = (WCHAR)(ca + 32);
+        if (cb >= L'A' && cb <= L'Z') cb = (WCHAR)(cb + 32);
+        if (ca != cb) return FALSE;
+    }
+    return *a == 0 && *b == 0;
+}
+
+static BOOL GetProcBaseName(HWND h, WCHAR* out, DWORD cch) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (!pid) return FALSE;
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return FALSE;
+    WCHAR full[MAX_PATH];
+    DWORD n = MAX_PATH;
+    BOOL ok = QueryFullProcessImageNameW(p, 0, full, &n);
+    CloseHandle(p);
+    if (!ok) return FALSE;
+    DWORD start = 0;
+    for (DWORD i = 0; i < n; i++) if (full[i] == L'\\' || full[i] == L'/') start = i + 1;
+    DWORD i = 0;
+    for (; start + i < n && i < cch - 1; i++) out[i] = full[start + i];
+    out[i] = 0;
+    return TRUE;
+}
+
+// The shell desktop (Progman / WorkerW), taskbar and secure lock/logon windows cover the whole monitor
+// but are not full-screen applications. Treating them as such would suppress the overlay forever
+// whenever the desktop or lock screen happened to be the foreground window.
+static BOOL IsShellOrLockWindow(HWND h) {
+    if (!h) return TRUE;
+    if (h == GetShellWindow()) return TRUE;
+    WCHAR cls[64];
+    if (GetClassNameW(h, cls, 64)) {
+        if (WStrEqI(cls, L"Progman") || WStrEqI(cls, L"WorkerW") || WStrEqI(cls, L"Shell_TrayWnd") ||
+            WStrEqI(cls, L"Shell_SecondaryTrayWnd") || WStrEqI(cls, L"ForegroundStaging")) return TRUE;
+    }
+    WCHAR proc[MAX_PATH];
+    if (GetProcBaseName(h, proc, MAX_PATH)) {
+        if (WStrEqI(proc, L"LockApp.exe") || WStrEqI(proc, L"LogonUI.exe")) return TRUE;
+    }
+    return FALSE;
+}
+
+static void AppendWideAnsi(LINE* l, const WCHAR* w) {
+    char buf[260];
+    int n = WideCharToMultiByte(CP_ACP, 0, w, -1, buf, sizeof(buf), 0, 0);
+    if (n > 0) Put(l, buf);
+}
+
+static void LogHold(const char* tag, HWND h) {
+    WCHAR cls[128]; cls[0] = 0;
+    GetClassNameW(h, cls, 128);
+    WCHAR proc[MAX_PATH]; proc[0] = 0;
+    GetProcBaseName(h, proc, MAX_PATH);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    LINE l; LineBegin(&l);
+    Put(&l, tag); Put(&l, " class="); AppendWideAnsi(&l, cls);
+    Put(&l, " proc="); AppendWideAnsi(&l, proc);
+    Put(&l, " pid="); PutInt(&l, (long long)pid);
+    LineEnd(&l);
+}
+
+static BOOL IsFullscreenAppWindow(HWND h) {
     if (!h || h == g_hwnd) return FALSE;
+    if (IsShellOrLockWindow(h)) return FALSE;
     RECT r;
     if (!GetWindowRect(h, &r)) return FALSE;
     HMONITOR mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
@@ -447,7 +516,20 @@ static void StartRestore(void) {
 
 static void Evaluate(void) {
     ULONGLONG idle = GetTickCount64() - g_lastInput;
-    if (FullscreenForeground()) idle = 0;
+    HWND fg = GetForegroundWindow();
+    BOOL fullApp = IsFullscreenAppWindow(fg);
+    if (fullApp) {
+        if (!g_holding || g_heldHwnd != fg) {
+            g_holding = TRUE;
+            g_heldHwnd = fg;
+            LogHold("hold: fullscreen", fg);
+        }
+        idle = 0;
+    } else if (g_holding) {
+        g_holding = FALSE;
+        g_heldHwnd = 0;
+        LogSimple("hold: released");
+    }
     if (!g_shown) {
         if (idle >= g_idleMs) ShowOverlay();
         return;
@@ -555,7 +637,7 @@ static int Run(void) {
 
     {
         LINE l; LineBegin(&l);
-        Put(&l, "start native v2.1 idle="); PutInt(&l, idleSec);
+        Put(&l, "start native v2.1.1 idle="); PutInt(&l, idleSec);
         Put(&l, " dpi="); Put(&l, dpiMode);
         Put(&l, " bounds="); PutInt(&l, x); Put(&l, ","); PutInt(&l, y); Put(&l, " "); PutInt(&l, w); Put(&l, "x"); PutInt(&l, h);
         Put(&l, " hwnd="); PutInt(&l, (long long)(LONG_PTR)g_hwnd); Put(&l, " hooks ok");
